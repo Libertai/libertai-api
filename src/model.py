@@ -69,6 +69,38 @@ def _text_prices(pricing: dict | None) -> tuple[str | None, str | None]:
     return _per_token_price(input_price), _per_token_price(output_price)
 
 
+def _non_text_metadata(meta: dict) -> tuple[dict, dict] | None:
+    """(pricing, architecture) for embedding, image and TTS models, if priced.
+
+    Embeddings use OpenRouter's per-token `prompt`. OpenRouter has no key for a price per
+    generated image or per input character, so those use `request` (per image) and
+    `input_character`.
+    """
+    pricing = meta.get("pricing", {})
+    embedding = pricing.get("embedding") or {}
+    if embedding.get("price_per_million_input_tokens") is not None:
+        return {"prompt": _per_token_price(embedding["price_per_million_input_tokens"])}, {
+            "modality": "text->embeddings",
+            "input_modalities": ["text"],
+            "output_modalities": ["embeddings"],
+        }
+    image = pricing.get("image")
+    if isinstance(image, (int, float)) and not isinstance(image, bool):
+        return {"request": format(Decimal(str(image)), "f")}, {
+            "modality": "text->image",
+            "input_modalities": ["text"],
+            "output_modalities": ["image"],
+        }
+    audio = pricing.get("audio") or {}
+    if audio.get("price_per_million_input_characters") is not None:
+        return {"input_character": _per_token_price(audio["price_per_million_input_characters"])}, {
+            "modality": "text->audio",
+            "input_modalities": ["text"],
+            "output_modalities": ["audio"],
+        }
+    return None
+
+
 def openai_model_entry(model_name: str, meta: dict | None, created: int, thinking: bool = False) -> dict:
     entry = {
         "id": f"{model_name}-thinking" if thinking else model_name,
@@ -111,6 +143,8 @@ def openai_model_entry(model_name: str, meta: dict | None, created: int, thinkin
         if cached_input_price is not None:
             prices["input_cache_read"] = _per_token_price(cached_input_price)
         entry["pricing"] = prices
+    elif not capabilities and (non_text := _non_text_metadata(meta)) is not None:
+        entry["pricing"], entry["architecture"] = non_text
     return entry
 
 

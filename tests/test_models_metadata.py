@@ -78,11 +78,35 @@ def test_openai_thinking_variant_metadata():
     assert "reasoning" in entry["supported_parameters"]
 
 
-def test_openai_entry_non_chat_model_has_no_architecture():
+def test_openai_entry_embedding_model():
     entry = openai_model_entry("bge-m3", EMBEDDING_META, created=123)
     assert entry["name"] == "BGE M3"
-    assert "architecture" not in entry
+    assert entry["pricing"] == {"prompt": "0.00000001"}
+    assert entry["architecture"] == {
+        "modality": "text->embeddings",
+        "input_modalities": ["text"],
+        "output_modalities": ["embeddings"],
+    }
     assert "supported_parameters" not in entry
+
+
+def test_openai_entry_image_model():
+    entry = openai_model_entry("z-image-turbo", {"pricing": {"image": 0.005}}, created=123)
+    assert entry["pricing"] == {"request": "0.005"}
+    assert entry["architecture"]["output_modalities"] == ["image"]
+
+
+def test_openai_entry_tts_model():
+    meta = {"pricing": {"audio": {"price_per_million_input_characters": 0.7}}, "capabilities": {"audio": {}}}
+    entry = openai_model_entry("kokoro-82m", meta, created=123)
+    assert entry["pricing"] == {"input_character": "0.0000007"}
+    assert entry["architecture"]["output_modalities"] == ["audio"]
+
+
+def test_openai_entry_unpriced_non_chat_model_has_no_pricing():
+    entry = openai_model_entry("bge-m3", {"capabilities": {"embedding": {}}}, created=123)
+    assert "pricing" not in entry
+    assert "architecture" not in entry
 
 
 def test_openai_entry_without_aggregate_metadata_stays_bare():
@@ -94,7 +118,10 @@ def test_openai_entry_with_incomplete_pricing_has_no_pricing_key():
     """Aggregate entries without both price keys must not crash or emit partial pricing."""
     entry = openai_model_entry(
         "glm-5.3",
-        {"capabilities": {"text": {"context_window": 128000}}, "pricing": {"text": {"price_per_million_input_tokens": 0.15}}},
+        {
+            "capabilities": {"text": {"context_window": 128000}},
+            "pricing": {"text": {"price_per_million_input_tokens": 0.15}},
+        },
         created=123,
     )
     assert "pricing" not in entry
@@ -178,7 +205,10 @@ def test_openrouter_entry_skips_non_chat_models():
 def test_openrouter_entry_skips_incomplete_pricing():
     entry = openrouter_model_entry(
         "glm-5.3",
-        {"capabilities": {"text": {"context_window": 128000}}, "pricing": {"text": {"price_per_million_input_tokens": 0.15}}},
+        {
+            "capabilities": {"text": {"context_window": 128000}},
+            "pricing": {"text": {"price_per_million_input_tokens": 0.15}},
+        },
         created=123,
     )
     assert entry is None
@@ -252,7 +282,7 @@ def test_openai_models_route(monkeypatch):
         glm = data[0]
         assert glm["pricing"] == {"prompt": "0.00000015", "completion": "0.0000006"}
         bge = data[2]
-        assert "pricing" not in bge  # embedding-only model, no text pricing
+        assert bge["pricing"] == {"prompt": "0.00000001"}
     finally:
         config.MODELS = saved
 
