@@ -15,7 +15,7 @@ dependencies = [
     "gunicorn[http2] (>=25.0.1,<26.0.0)",
     "uvloop (>=0.22.1,<0.23.0)",
     "tiktoken (>=0.12.0,<0.13.0)",
-    "aleph-sdk-python (>=2.3.0,<3.0.0)",
+    "aleph-sdk-python @ git+https://github.com/aleph-im/aleph-sdk-python.git@be9bb6b0e2570310b9e217a0e69a51da2eead053",
     "redis (>=5.2.0,<6.0.0)",
     "libertai-confidential-inference (>=0.2.0,<0.3.0)",
     "prometheus-client (>=0.26.0,<0.27.0)",

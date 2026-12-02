@@ -12,6 +12,11 @@ ENV PIP_NO_CACHE_DIR=1 \
 
 WORKDIR /app
 
+# git: aleph-sdk-python is a git dependency whose hatch-vcs build derives its version via the git CLI.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
 # Pinned to the Poetry that generated poetry.lock (see its header).
 RUN pip install --no-cache-dir "poetry==${POETRY_VERSION}"
 
