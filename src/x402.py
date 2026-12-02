@@ -34,6 +34,18 @@ SUPPORTED_TTL_SECONDS = 3600
 # Tolerance for payer clock skew when checking that a signature outlives settlement.
 VALIDITY_SKEW_SECONDS = 300
 
+# Facilitator-side extensions advertised in every 402 (the CDP facilitator lists them in /supported).
+# eip2612GasSponsoring: a wallet without a Permit2 allowance signs an EIP-2612 permit into its payment
+# and the facilitator submits it, so the payer needs no ETH for the approval.
+PAYMENT_EXTENSIONS = {
+    "eip2612GasSponsoring": {
+        "info": {
+            "description": "The facilitator accepts EIP-2612 gasless Permit to `Permit2` canonical contract.",
+            "version": "1",
+        },
+    }
+}
+
 Scheme = Literal["exact", "upto"]
 
 
@@ -354,6 +366,7 @@ class X402Manager:
             "error": error,
             "resource": {"url": resource_url, "description": description, "mimeType": "application/json"},
             "accepts": [requirements],
+            "extensions": PAYMENT_EXTENSIONS,
         }
         encoded = base64.b64encode(json.dumps(payment_required).encode()).decode()
         return JSONResponse(status_code=402, content=payment_required, headers={"PAYMENT-REQUIRED": encoded})

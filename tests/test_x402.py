@@ -96,6 +96,7 @@ def test_402_carries_v2_payment_required_in_header_and_body():
     assert from_header["x402Version"] == 2
     assert from_header["resource"] == {"url": "https://api/x", "description": "desc", "mimeType": "application/json"}
     assert from_header["accepts"] == [REQUIREMENTS]
+    assert "eip2612GasSponsoring" in from_header["extensions"]
 
 
 @pytest.mark.parametrize(
