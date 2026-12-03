@@ -118,6 +118,8 @@ _ENDPOINT_BY_PATH = {
     "/v1/completions": "completions",
     "/v1/messages": "messages",
     "/v1/responses": "responses",
+    "/v1/embeddings": "embeddings",
+    "/v1/audio/speech": "audio_speech",
     "/openrouter/v1/chat/completions": "openrouter_chat",
     "/openrouter/chat/completions": "openrouter_chat",
     "/openrouter/v1/completions": "openrouter_completions",

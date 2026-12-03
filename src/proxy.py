@@ -3,10 +3,10 @@ import json
 import time
 import uuid
 from http import HTTPStatus
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
-from fastapi import APIRouter, Cookie, HTTPException, Request, Response
+from fastapi import APIRouter, Body, Cookie, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -216,7 +216,57 @@ class ProxyRequest(BaseModel):
         extra = "allow"  # Allow extra fields
 
 
-@router.post("/{full_path:path}")
+# Documented operations for the main endpoints, so the OpenAPI schema shows their request bodies and
+# the x402 402. They behave exactly like the catch-all below, which serves every other path.
+X402_RESPONSES: dict[int | str, dict] = {
+    402: {
+        "description": (
+            "Payment required (x402 v2), when no API key is sent. The payment requirements are in the "
+            "base64 `PAYMENT-REQUIRED` header and the body; retry with a `PAYMENT-SIGNATURE` header. "
+            "The price depends on `model` and the request, so the body must name a model."
+        ),
+        "headers": {"PAYMENT-REQUIRED": {"description": "Base64 JSON PaymentRequired", "schema": {"type": "string"}}},
+    },
+}
+DOCUMENTED_ENDPOINTS: dict[str, tuple[str, dict]] = {
+    "v1/chat/completions": (
+        "Chat completion",
+        {"model": "qwen3.8-27b", "messages": [{"role": "user", "content": "Hello!"}], "max_tokens": 256},
+    ),
+    "v1/embeddings": ("Embeddings", {"model": "bge-m3", "input": "The quick brown fox"}),
+    "v1/images/generations": (
+        "Image generation",
+        {"model": "z-image-turbo", "prompt": "A lighthouse at sunset", "n": 1, "size": "1024x1024"},
+    ),
+    "v1/audio/speech": ("Text to speech", {"model": "kokoro-82m", "input": "Hello from LibertAI!"}),
+}
+
+
+def _documented_endpoint(path: str, summary: str, example: dict):
+    body = Body(openapi_examples={"default": {"summary": summary, "value": example}})
+
+    async def endpoint(
+        request: Request,
+        proxy_request_data: Annotated[ProxyRequest, body],
+        preferred_instances: str = Cookie(default="{}"),
+    ):
+        return await proxy_request(path, request, proxy_request_data, preferred_instances)
+
+    return endpoint
+
+
+for _path, (_summary, _example) in DOCUMENTED_ENDPOINTS.items():
+    router.add_api_route(
+        f"/{_path}",
+        _documented_endpoint(_path, _summary, _example),
+        methods=["POST"],
+        summary=_summary,
+        operation_id=_path.replace("/", "_"),
+        responses=X402_RESPONSES,
+    )
+
+
+@router.post("/{full_path:path}", summary="Other OpenAI-compatible endpoints", responses=X402_RESPONSES)
 async def proxy_request(
     full_path: str,
     request: Request,

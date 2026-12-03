@@ -237,8 +237,8 @@ def test_metrics_not_exposed_in_openapi_docs():
 
 
 def test_endpoint_map_covers_every_registered_route():
-    # The proxy endpoints are served by the {full_path} catch-all (invisible in
-    # the OpenAPI schema), so only concrete paths are checked: a new route must
+    # Paths served only by the {full_path} catch-all can't be listed, so only
+    # concrete paths are checked: a new route must
     # gain a label or its traffic silently collapses into "other". This would
     # have caught the dead /aleph-credits key, which never matched the route
     # actually mounted at /libertai/aleph-credits.
