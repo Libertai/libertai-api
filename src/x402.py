@@ -29,10 +29,10 @@ USDC_BASE_ADDRESS = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
 USDC_EIP712_EXTRA = {"name": "USD Coin", "version": "2"}
 # Validity window of the payer's signature. upto payments settle after the
 # response finishes (via the usage report), so this must outlast the longest request.
-MAX_TIMEOUT_SECONDS = 3600
+MAX_TIMEOUT_SECONDS = 600
 SUPPORTED_TTL_SECONDS = 3600
 # Tolerance for payer clock skew when checking that a signature outlives settlement.
-VALIDITY_SKEW_SECONDS = 300
+VALIDITY_SKEW_SECONDS = 120
 
 # Facilitator-side extensions advertised in every 402 (the CDP facilitator lists them in /supported).
 # eip2612GasSponsoring: a wallet without a Permit2 allowance signs an EIP-2612 permit into its payment
