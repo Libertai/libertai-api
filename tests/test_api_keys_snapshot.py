@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from src import api_keys
 from src.api_keys import KeysManager, parse_snapshot
 
 
@@ -61,3 +62,39 @@ def test_key_tier_lookup():
     assert manager.tier("free_key") == "free"
     assert manager.tier("pro_key") == "pro"
     assert manager.tier("unknown") is None
+
+
+def test_key_priorities(monkeypatch):
+    monkeypatch.setattr(api_keys.config, "X402_API_KEY", "x402")
+    priorities = api_keys.key_priorities(
+        {"payg", "go", "free", "lc_free", "untiered", "x402"},
+        {"payg": "payg", "go": "go", "free": "Free", "lc_free": "free", "gone": "payg"},
+    )
+    assert priorities == {"payg": -1, "free": 1, "lc_free": 1, "x402": -1}
+
+
+def test_key_priorities_without_x402_key(monkeypatch):
+    monkeypatch.setattr(api_keys.config, "X402_API_KEY", "")
+    assert api_keys.key_priorities({"a"}, {"a": "plus"}) == {}
+
+
+@pytest.mark.asyncio
+async def test_distribution_payload_carries_priorities_not_tiers(monkeypatch):
+    monkeypatch.setattr(api_keys.config, "MODELS", {})
+    monkeypatch.setattr(api_keys.config, "X402_API_KEY", "")
+    captured: dict = {}
+
+    def fake_sign(data, _private_key):
+        captured.update(data)
+        return {}
+
+    monkeypatch.setattr(api_keys, "create_signed_payload", fake_sign)
+    manager = KeysManager()
+    manager.keys = {"payg", "free"}
+    manager.invalid_keys = {}
+    manager.tiers = {"payg": "payg", "free": "free"}
+
+    await api_keys.distribute_keys_to_clients()
+
+    assert captured["priorities"] == {"payg": -1, "free": 1}
+    assert "tiers" not in captured

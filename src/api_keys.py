@@ -127,6 +127,28 @@ class KeysManager:
             logger.error(f"Failed to sync keys from Redis: {e}", exc_info=True)
 
 
+# vLLM priority (lower runs first) for requests still waiting in a box's queue. 0 is
+# vLLM's default and what a request gets when its endpoint drops the field (vLLM's
+# Anthropic /v1/messages does), so it is the subscriber level: untagged traffic never
+# jumps ahead of payg nor falls behind free.
+PRIORITY_PAYG = -1
+PRIORITY_FREE = 1
+
+
+def key_priorities(keys: set[str], tiers: dict[str, str]) -> dict[str, int]:
+    """Non-default priorities for usable keys; keys absent from the result run at 0."""
+    priorities: dict[str, int] = {}
+    for key in keys:
+        tier = str(tiers.get(key) or "").lower()
+        if tier == "payg":
+            priorities[key] = PRIORITY_PAYG
+        elif tier == "free":
+            priorities[key] = PRIORITY_FREE
+    if config.X402_API_KEY:
+        priorities[config.X402_API_KEY] = PRIORITY_PAYG
+    return priorities
+
+
 async def distribute_keys_to_clients():
     """
     Distribute encrypted API keys to all client servers configured in MODELS.
@@ -138,9 +160,14 @@ async def distribute_keys_to_clients():
 
     try:
         # Old boxes read only "keys" from the decrypted payload; extra fields are ignored.
-        # tiers are deliberately proxy-only: boxes authenticate on keys/invalid_keys alone.
+        # Boxes get priorities, never tiers.
         signed_payload = create_signed_payload(
-            {"keys": keys_list, "invalid_keys": keys_manager.invalid_keys}, config.PRIVATE_KEY
+            {
+                "keys": keys_list,
+                "invalid_keys": keys_manager.invalid_keys,
+                "priorities": key_priorities(keys_manager.keys, keys_manager.tiers),
+            },
+            config.PRIVATE_KEY,
         )
         payload = {"encrypted_payload": signed_payload}
 
