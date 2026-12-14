@@ -9,13 +9,20 @@ REASONING_EFFORT_MODELS = frozenset({"glm-5.3", "glm-5.3-flash"})
 # variant sends high explicitly: a 3,738-job benchmark (agentic coding, tau-bench, LiveCodeBench, AIME, chat)
 # found max no better than high on quality, at up to 1.8x the tokens and the most runaway generations.
 # Thinking-off still uses `enable_thinking`. Clients can still ask for "max" themselves.
-HIGH_EFFORT_THINKING_MODELS = frozenset({"deepseek-v4.1-flash", "deepseek-v4.1-flash-1017"})
+HIGH_EFFORT_THINKING_MODELS = frozenset(
+    {"deepseek-v4.1-flash", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1214"}
+)
+
+# DeepSeek V4.1 1214's chat template reads the `thinking` kwarg and ignores `enable_thinking`.
+THINKING_KWARG_MODELS = frozenset({"deepseek-v4.1-flash-1214"})
 
 
 def disable_thinking(model: str, body_json: dict) -> dict:
     """Add the thinking-off directive this model understands. An explicit client value wins."""
     if model.lower() in REASONING_EFFORT_MODELS:
         body_json.setdefault("reasoning_effort", "low")
+    elif model.lower() in THINKING_KWARG_MODELS:
+        body_json.setdefault("chat_template_kwargs", {}).setdefault("thinking", False)
     else:
         body_json.setdefault("chat_template_kwargs", {}).setdefault("enable_thinking", False)
     return body_json

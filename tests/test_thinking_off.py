@@ -56,7 +56,12 @@ def test_thinking_variant_client_effort_wins():
 
 
 def test_deepseek_v41_thinking_variant_uses_high_effort():
-    for model in ("deepseek-v4.1-flash", "deepseek-v4.1-flash-1017", "DeepSeek-V4.1-Flash"):
+    for model in (
+        "deepseek-v4.1-flash",
+        "deepseek-v4.1-flash-1017",
+        "deepseek-v4.1-flash-1214",
+        "DeepSeek-V4.1-Flash",
+    ):
         body = request_thinking(model, {"model": model})
         assert body["reasoning_effort"] == "high"
         assert "chat_template_kwargs" not in body
@@ -73,3 +78,14 @@ def test_deepseek_v41_thinking_off_unchanged():
     body = disable_thinking("deepseek-v4.1-flash", {"model": "deepseek-v4.1-flash"})
     assert body["chat_template_kwargs"] == {"enable_thinking": False}
     assert "reasoning_effort" not in body
+
+
+def test_deepseek_v41_1214_thinking_off_uses_thinking_kwarg():
+    body = disable_thinking("deepseek-v4.1-flash-1214", {"model": "deepseek-v4.1-flash-1214"})
+    assert body["chat_template_kwargs"] == {"thinking": False}
+    assert "reasoning_effort" not in body
+
+
+def test_deepseek_v41_1214_client_thinking_kwarg_wins():
+    body = disable_thinking("deepseek-v4.1-flash-1214", {"chat_template_kwargs": {"thinking": True}})
+    assert body["chat_template_kwargs"] == {"thinking": True}
