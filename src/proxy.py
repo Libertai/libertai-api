@@ -38,6 +38,7 @@ from src.metrics import (
     gate_rejections_total,
     gate_wait_seconds,
     requests_total,
+    set_request_model,
     upstream_failures_total,
     upstream_request_duration_seconds,
 )
@@ -307,6 +308,10 @@ async def proxy_request(
             status_code=HTTPStatus.NOT_FOUND,
             detail=f"Model '{model_name}' not found",
         )
+    # Model-scoped metrics: the canonical model is known now; the payment tier is
+    # filled in once the auth branch resolves it (invalid-key rejections stay
+    # "unknown" and x402 challenges are counted as x402).
+    set_request_model(request, model, "unknown")
 
     # Get the original request body & headers
     headers = dict(request.headers)
@@ -350,6 +355,7 @@ async def proxy_request(
 
     # Conditional auth: if no API key at all, use x402 payment flow
     api_key = extract_api_key(request.headers)
+    tier: Literal["x402", "unknown", "free", "paid"]
     if api_key:
         # Known-but-blocked key: answer with the reason instead of forwarding
         # to a box that would return a generic 401. Unknown keys still fall
@@ -363,7 +369,11 @@ async def proxy_request(
         # Boxes authenticate on Authorization, so an x-api-key-only client (any
         # Anthropic SDK) needs its key moved onto that header before forwarding.
         headers["authorization"] = f"Bearer {api_key}"
+        tier = _request_tier(api_key)
+        set_request_model(request, model, tier)
     else:
+        tier = "x402"
+        set_request_model(request, model, tier)
         try:
             body_json = json.loads(body)
         except json.JSONDecodeError:
@@ -452,7 +462,6 @@ async def proxy_request(
     # load. Paid tiers and unknown keys bypass; the possibly-refreshed snapshot
     # keeps the sorting below accurate. The tier is resolved once, before the
     # gate, so the rejection and request counters stay consistent with it.
-    tier = _request_tier(api_key)
     loads, gate_response = await _free_tier_gate(model, model_name, tier, loads)
     requests_total.labels(model, tier).inc()
     if gate_response is not None:
@@ -515,7 +524,7 @@ async def proxy_request(
         except RuntimeError as e:
             logger.warning(f"Skipping {server} (attempt {attempt}/{len(servers_to_try)}): {e}")
             last_error = e
-            upstream_failures_total.labels(model, server).inc()
+            upstream_failures_total.labels(model, server, tier).inc()
             continue
         url = f"{base}/{full_path}"
 
@@ -537,7 +546,7 @@ async def proxy_request(
                     f"Server error {response.status_code} from {url} (attempt {attempt}/{len(servers_to_try)})"
                 )
                 last_error = Exception(f"HTTP {response.status_code} from {server}")
-                upstream_failures_total.labels(model, server).inc()
+                upstream_failures_total.labels(model, server, tier).inc()
                 continue
 
             # A box only knows the keys libertai-api last pushed to it, and loses them
@@ -554,7 +563,7 @@ async def proxy_request(
                     f"box keys out of sync, retrying on another server"
                 )
                 last_error = Exception(f"HTTP 401 from {server}")
-                upstream_failures_total.labels(model, server).inc()
+                upstream_failures_total.labels(model, server, tier).inc()
                 continue
 
             # Replicas run different --max-model-len, so a prompt one refuses for length
@@ -570,7 +579,7 @@ async def proxy_request(
                         f"retrying on another server"
                     )
                     last_error = Exception(f"HTTP 400 context length from {server}")
-                    upstream_failures_total.labels(model, server).inc()
+                    upstream_failures_total.labels(model, server, tier).inc()
                     continue
 
             # Success! Update the preferred instances map and create the cookie header
@@ -612,7 +621,7 @@ async def proxy_request(
                         await load_release(_server, _rid)
 
                 owned = False  # generator's finally now owns the release
-                upstream_request_duration_seconds.labels(model).observe(_monotonic() - upstream_start)
+                upstream_request_duration_seconds.labels(model, tier).observe(_monotonic() - upstream_start)
                 return StreamingResponse(
                     content=generate_chunks(),
                     status_code=response.status_code,
@@ -625,7 +634,7 @@ async def proxy_request(
                 response_headers.pop("content-encoding", None)
                 response_headers.pop("content-length", None)
                 await response.aclose()
-                upstream_request_duration_seconds.labels(model).observe(_monotonic() - upstream_start)
+                upstream_request_duration_seconds.labels(model, tier).observe(_monotonic() - upstream_start)
                 return Response(
                     content=bad_request_body,
                     status_code=response.status_code,
@@ -636,7 +645,7 @@ async def proxy_request(
                 # Raw bytes, still encoded — kept consistent with the Content-Encoding header.
                 response_bytes = b"".join([chunk async for chunk in response.aiter_raw()])
                 await response.aclose()
-                upstream_request_duration_seconds.labels(model).observe(_monotonic() - upstream_start)
+                upstream_request_duration_seconds.labels(model, tier).observe(_monotonic() - upstream_start)
                 return Response(
                     content=response_bytes,
                     status_code=response.status_code,
@@ -653,7 +662,7 @@ async def proxy_request(
                 f"Connection failed to {url} (attempt {attempt}/{len(servers_to_try)}): {type(e).__name__}: {e}"
             )
             last_error = e
-            upstream_failures_total.labels(model, server).inc()
+            upstream_failures_total.labels(model, server, tier).inc()
             continue
 
         except Exception as e:

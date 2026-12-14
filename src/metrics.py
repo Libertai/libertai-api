@@ -5,7 +5,9 @@ never appears in the OpenAPI docs, and the token check runs before any app
 code. Labels stay bounded: model is always the canonical resolved name, server
 is a configured upstream identity, endpoint and method map to fixed sets — no
 client-controlled values, so the metric surface is constant regardless of
-traffic. Failed token attempts are counted only by
+traffic. Model-scoped response metrics are recorded by the proxy on the request
+state and flushed by the transport middleware, so they stay bounded to the
+canonical model and fixed payment tiers. Failed token attempts are counted only by
 libertai_metrics_auth_failures_total and never reach the transport counters;
 non-GET/HEAD attempts are answered 405 and counted nowhere, so probing both
 kinds of misuse shows up only in the proxy access logs (and the auth-failure
@@ -97,18 +99,67 @@ gate_wait_seconds = Histogram(
 upstream_failures_total = Counter(
     "libertai_upstream_failures_total",
     "Any forwarding attempt abandoned in favor of failover (connect errors, 5xx, "
-    "tee failures, 401/400 retries), by model/server. Always-abandon paths "
-    "(connect/5xx/tee) count on the final attempt too; a final-attempt 401/400 is "
-    "forwarded to the client instead, so it is not counted here.",
-    ["model", "server"],
+    "tee failures, 401/400 retries), by model/server/payment tier. Always-abandon "
+    "paths (connect/5xx/tee) count on the final attempt too; a final-attempt "
+    "401/400 is forwarded to the client instead, so it is not counted here.",
+    ["model", "server", "tier"],
 )
 upstream_request_duration_seconds = Histogram(
     "libertai_upstream_request_duration_seconds",
-    "Time to an upstream response (incl. failover), by model. Streamed responses "
-    "observe at upstream header arrival, non-streamed after the full body.",
-    ["model"],
+    "Time to an upstream response (incl. failover), by model and payment tier. Streamed "
+    "responses observe at upstream header arrival, non-streamed after the full body.",
+    ["model", "tier"],
     buckets=_DURATION_BUCKETS,
 )
+# Per-resolved-model response counters. The proxy records the canonical model and
+# payment tier on the request state (set_request_model) once known; the transport
+# middleware reads them back at completion. Requests that never resolve to a
+# configured model (health, models, search, 404s) stay on the transport counters.
+_MODEL_STATE_KEY = "libertai_model"
+_TIER_STATE_KEY = "libertai_tier"
+model_responses_total = Counter(
+    "libertai_model_responses_total",
+    "Completed responses for a resolved model, by payment tier and HTTP status "
+    '(status="0" marks a request that ended before a response started).',
+    ["model", "tier", "status"],
+)
+model_request_duration_seconds = Histogram(
+    "libertai_model_request_duration_seconds",
+    "Time from request receipt to response start (time to first byte) for a resolved model, by payment tier.",
+    ["model", "tier"],
+    buckets=_DURATION_BUCKETS,
+)
+
+
+def set_request_model(request: Request, model: str, tier: str) -> None:
+    """Record the resolved model and payment tier for the model-scoped metrics."""
+    request.state.libertai_model = model
+    request.state.libertai_tier = tier
+
+
+def _model_scope_labels(scope: Scope) -> tuple[str, str] | None:
+    """The model/tier labels recorded on the request, or None when unresolved."""
+    state = scope.get("state")
+    if not isinstance(state, dict):
+        return None
+    model = state.get(_MODEL_STATE_KEY)
+    if not isinstance(model, str) or not model:
+        return None
+    tier = state.get(_TIER_STATE_KEY)
+    return model, tier if isinstance(tier, str) and tier else "unknown"
+
+
+def _observe_model_duration(scope: Scope, elapsed: float) -> None:
+    labels = _model_scope_labels(scope)
+    if labels is not None:
+        model_request_duration_seconds.labels(*labels).observe(elapsed)
+
+
+def _count_model_response(scope: Scope, status: int) -> None:
+    labels = _model_scope_labels(scope)
+    if labels is not None:
+        model_responses_total.labels(*labels, str(status)).inc()
+
 
 # Path -> bounded endpoint label. Keep in sync with the app's route table: a
 # route missing here still counts, but collapses into "other" (bounded, less
@@ -208,7 +259,9 @@ class MetricsMiddleware:
                 # Observe on response start, not completion: streaming responses
                 # (chat completions) can stream for minutes, and this histogram
                 # documents time to the first response bytes.
-                http_request_duration_seconds.labels(endpoint, method).observe(time.monotonic() - start)
+                elapsed = time.monotonic() - start
+                http_request_duration_seconds.labels(endpoint, method).observe(elapsed)
+                _observe_model_duration(scope, elapsed)
                 duration_observed = True
             await send(message)
 
@@ -216,8 +269,11 @@ class MetricsMiddleware:
             await self.app(scope, receive, wrapped_send)
         finally:
             http_requests_total.labels(endpoint, method, str(status)).inc()
+            _count_model_response(scope, status)
             if not duration_observed:
-                http_request_duration_seconds.labels(endpoint, method).observe(time.monotonic() - start)
+                elapsed = time.monotonic() - start
+                http_request_duration_seconds.labels(endpoint, method).observe(elapsed)
+                _observe_model_duration(scope, elapsed)
 
     async def _serve_metrics(self, scope: Scope, receive: Receive, send: Send) -> None:
         token = config.METRICS_TOKEN

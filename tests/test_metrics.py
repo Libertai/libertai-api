@@ -258,6 +258,8 @@ def test_metrics_scrape_lists_all_metric_families(monkeypatch):
         "libertai_gate_wait_seconds",
         "libertai_upstream_failures_total",
         "libertai_upstream_request_duration_seconds",
+        "libertai_model_responses_total",
+        "libertai_model_request_duration_seconds",
     ):
         assert f"# HELP {family}" in text
 
@@ -319,6 +321,7 @@ def test_gate_rejection_and_tier_metrics(monkeypatch, _reset_keys_manager):
     text = _scrape(monkeypatch)
     assert 'libertai_requests_total{model="m",tier="free"}' in text
     assert 'libertai_gate_rejections_total{model="m"}' in text
+    assert 'libertai_model_responses_total{model="m",status="503",tier="free"}' in text
 
 
 def test_admitted_request_counts_upstream_failure(monkeypatch, _reset_keys_manager):
@@ -335,13 +338,14 @@ def test_admitted_request_counts_upstream_failure(monkeypatch, _reset_keys_manag
 
     text = _scrape(monkeypatch)
     assert 'libertai_requests_total{model="m",tier="paid"}' in text
-    assert 'libertai_upstream_failures_total{model="m",server="http://up"}' in text
+    assert 'libertai_upstream_failures_total{model="m",server="http://up",tier="paid"}' in text
+    assert 'libertai_model_responses_total{model="m",status="503",tier="paid"}' in text
 
 
 def test_5xx_failover_counts_upstream_failure(monkeypatch):
     _two_server_stub(monkeypatch, _streamed(500, b"boom"), _streamed(200, b'{"ok": true}'))
 
-    prefix = 'libertai_upstream_failures_total{model="m",server="http://a"}'
+    prefix = 'libertai_upstream_failures_total{model="m",server="http://a",tier="unknown"}'
     before = _metric_value(_scrape(monkeypatch), prefix)
     resp = _post_with_key("nobody")
     after = _metric_value(_scrape(monkeypatch), prefix)
@@ -355,7 +359,7 @@ def test_401_sync_retry_counts_upstream_failure(monkeypatch, _reset_keys_manager
     KeysManager().keys = {"sync"}
     KeysManager().tiers = {"sync": "pro"}
 
-    prefix = 'libertai_upstream_failures_total{model="m",server="http://a"}'
+    prefix = 'libertai_upstream_failures_total{model="m",server="http://a",tier="paid"}'
     before = _metric_value(_scrape(monkeypatch), prefix)
     resp = _post_with_key("sync")
     after = _metric_value(_scrape(monkeypatch), prefix)
@@ -372,7 +376,7 @@ def test_context_length_retry_counts_upstream_failure(monkeypatch):
     )
     _two_server_stub(monkeypatch, _streamed(400, too_long), _streamed(200, b'{"ok": true}'))
 
-    prefix = 'libertai_upstream_failures_total{model="m",server="http://a"}'
+    prefix = 'libertai_upstream_failures_total{model="m",server="http://a",tier="unknown"}'
     before = _metric_value(_scrape(monkeypatch), prefix)
     resp = _post_with_key("nobody")
     after = _metric_value(_scrape(monkeypatch), prefix)
@@ -389,7 +393,7 @@ def test_tee_failure_counts_upstream_failure(monkeypatch):
 
     monkeypatch.setattr(proxy.tee, "target", _boom)
 
-    prefix = 'libertai_upstream_failures_total{model="m",server="http://up"}'
+    prefix = 'libertai_upstream_failures_total{model="m",server="http://up",tier="unknown"}'
     before = _metric_value(_scrape(monkeypatch), prefix)
     resp = _post_with_key("nobody")
     after = _metric_value(_scrape(monkeypatch), prefix)
@@ -460,22 +464,25 @@ def test_verified_x402_request_records_x402_tier(monkeypatch):
     monkeypatch.setattr(proxy, "reserve_payment", _reserved)
     monkeypatch.setattr(proxy.client, "send", _ok)
 
+    before = _scrape(monkeypatch)
     resp = _client().post(
         "/v1/chat/completions",
         json={"model": "m"},
         headers={"payment-signature": payment_header(REQUIREMENTS)},
     )
+    after = _scrape(monkeypatch)
 
     assert resp.status_code == 200
 
-    text = _scrape(monkeypatch)
-    assert 'libertai_requests_total{model="m",tier="x402"}' in text
+    assert 'libertai_requests_total{model="m",tier="x402"}' in after
+    response_line = 'libertai_model_responses_total{model="m",status="200",tier="x402"}'
+    assert _metric_value(after, response_line) - _metric_value(before, response_line) == 1
 
 
-def test_unverified_x402_402_surfaces_only_on_transport_counter(monkeypatch):
-    # The exclusion half of the documented pairing: a no-key, no-payment
-    # request gets the 402 and shows up only on the transport counter —
-    # requests_total{tier="x402"} counts verified payments, not payment prompts.
+def test_unverified_x402_402_not_counted_as_verified_request(monkeypatch):
+    # A no-key, no-payment request gets the 402 without reaching requests_total
+    # (which counts verified payments). The model response counter still records
+    # the 402 under tier="x402", so the dashboard can show payment challenges.
     from fastapi.responses import JSONResponse
 
     monkeypatch.setattr(proxy.config, "MODELS", {"m": ["http://up"]})
@@ -497,6 +504,7 @@ def test_unverified_x402_402_surfaces_only_on_transport_counter(monkeypatch):
 
     tier_line = 'libertai_requests_total{model="m",tier="x402"}'
     transport_line = 'libertai_http_requests_total{endpoint="chat_completions",method="POST",status="402"}'
+    response_line = 'libertai_model_responses_total{model="m",status="402",tier="x402"}'
 
     before = _scrape(monkeypatch)
     resp = _client().post("/v1/chat/completions", json={"model": "m"})
@@ -506,6 +514,7 @@ def test_unverified_x402_402_surfaces_only_on_transport_counter(monkeypatch):
     assert resp.json() == {"x402": True}
     assert _metric_value(after, tier_line) == _metric_value(before, tier_line)
     assert _metric_value(after, transport_line) - _metric_value(before, transport_line) == 1
+    assert _metric_value(after, response_line) - _metric_value(before, response_line) == 1
 
 
 def test_soft_load_wait_and_upstream_success_metrics(monkeypatch, _reset_keys_manager):
@@ -590,20 +599,30 @@ def test_streaming_upstream_success_observes_duration(monkeypatch, _reset_keys_m
     KeysManager().keys = {"paid"}
     KeysManager().tiers = {"paid": "pro"}
 
-    def upstream_count():
-        # Diff the current value for this model only: the histogram lives in a
+    def metric_count(name: str) -> float:
+        # Diff the current value for this model only: the histograms live in a
         # shared process registry that other tests also increment, and other
         # models' children may render before "m".
-        return _metric_value(_scrape(monkeypatch), 'libertai_upstream_request_duration_seconds_count{model="m"}')
+        return _metric_value(_scrape(monkeypatch), name)
 
-    before = upstream_count()
+    upstream = 'libertai_upstream_request_duration_seconds_count{model="m",tier="paid"}'
+    responses = 'libertai_model_responses_total{model="m",status="200",tier="paid"}'
+    model_ttfb = 'libertai_model_request_duration_seconds_count{model="m",tier="paid"}'
+
+    before_upstream = metric_count(upstream)
+    before_responses = metric_count(responses)
+    before_ttfb = metric_count(model_ttfb)
     resp = _post_with_key("paid")
-    after = upstream_count()
+    after_upstream = metric_count(upstream)
+    after_responses = metric_count(responses)
+    after_ttfb = metric_count(model_ttfb)
 
     assert resp.status_code == 200
     assert "text/event-stream" in resp.headers["content-type"]
     assert resp.text == 'data: {"ok": true}\n\n'
-    assert after - before == 1
+    assert after_upstream - before_upstream == 1
+    assert after_responses - before_responses == 1
+    assert after_ttfb - before_ttfb == 1
 
 
 def test_wait_then_hard_reject_observes_gate_wait(monkeypatch, _reset_keys_manager):
