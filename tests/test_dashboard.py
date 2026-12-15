@@ -59,6 +59,26 @@ def test_dashboard_le_selectors_match_rendered_buckets() -> None:
     )
 
 
+def test_dashboard_time_range_is_relative() -> None:
+    time_settings = _dashboard()["spec"]["timeSettings"]
+    assert time_settings["from"].startswith("now")
+    assert time_settings["to"].startswith("now")
+
+
+def test_dashboard_keeps_scrape_fallbacks_and_scraper_job_variable() -> None:
+    dashboard = _dashboard()
+    variables = {variable["spec"]["name"]: variable for variable in dashboard["spec"]["variables"]}
+    assert variables["scraper_job"]["kind"] == "ConstantVariable"
+    assert variables["scraper_job"]["spec"]["query"] == "prometheus"
+
+    expressions = _dashboard_expressions()
+    assert 'count(up{job="${job}"} == 1) or vector(0)' in expressions
+    assert any(
+        "prometheus_remote_storage_samples_failed_total" in expr and 'job="${scraper_job}"' in expr
+        for expr in expressions
+    )
+
+
 def test_dashboard_business_metrics_honor_model_and_payment_filters() -> None:
     dashboard = _dashboard()
     variables = {variable["spec"]["name"]: variable for variable in dashboard["spec"]["variables"]}
