@@ -111,16 +111,14 @@ def _reject_overloaded(model: str, model_name: str, pool_load: int) -> JSONRespo
     return model_overloaded_response(model_name)
 
 
-def _request_tier(api_key: str | None) -> Literal["x402", "unknown", "free", "paid"]:
-    """Classify a request for metrics and the gate: x402, unknown, free, or paid.
+def _request_tier(api_key: str) -> Literal["unknown", "free", "paid"]:
+    """Classify a keyed request for metrics and the gate: unknown, free, or paid.
 
     Mirrors the gate's membership rules: keys inside the valid set with an
     explicit (case-insensitive) "free" tier are gated; everything else fails
     open. "unknown" keeps sync skew observable in metrics instead of hiding it
     among paid requests.
     """
-    if api_key is None:
-        return "x402"
     if not keys_manager.key_exists(api_key):
         return "unknown"
     if str(keys_manager.tier(api_key) or "").lower() == "free":
@@ -309,8 +307,8 @@ async def proxy_request(
             detail=f"Model '{model_name}' not found",
         )
     # Model-scoped metrics: the canonical model is known now; the payment tier is
-    # filled in once the auth branch resolves it (invalid-key rejections stay
-    # "unknown" and x402 challenges are counted as x402).
+    # filled in once the auth branch resolves it (known-but-blocked and invalid-key
+    # rejections stay "unknown" and x402 challenges are counted as x402).
     set_request_model(request, model, "unknown")
 
     # Get the original request body & headers

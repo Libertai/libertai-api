@@ -839,32 +839,7 @@
                   },
                   "unit": "s"
                 },
-                "overrides": [
-                  {
-                    "__systemRef": "hideSeriesFrom",
-                    "matcher": {
-                      "id": "byNames",
-                      "options": {
-                        "mode": "exclude",
-                        "names": [
-                          "deepseek-v4.1-flash-1017"
-                        ],
-                        "prefix": "All except:",
-                        "readOnly": true
-                      }
-                    },
-                    "properties": [
-                      {
-                        "id": "custom.hideFrom",
-                        "value": {
-                          "legend": false,
-                          "tooltip": true,
-                          "viz": true
-                        }
-                      }
-                    ]
-                  }
-                ]
+                "overrides": []
               },
               "options": {
                 "legend": {
@@ -2052,8 +2027,7 @@
               "fieldConfig": {
                 "defaults": {
                   "color": {
-                    "fixedColor": "#ad46ff",
-                    "mode": "thresholds"
+                    "mode": "palette-classic"
                   },
                   "thresholds": {
                     "mode": "absolute",
@@ -3284,8 +3258,8 @@
         "spec": {
           "allowCustomValue": true,
           "current": {
-            "text": "prometheus",
-            "value": "fg1eh5l4bo9a8a"
+            "text": "Prometheus",
+            "value": "Prometheus"
           },
           "hide": "dontHide",
           "includeAll": false,
@@ -3371,7 +3345,7 @@
           "label": "Payment method",
           "hide": "dontHide",
           "skipUrlSync": false,
-          "description": "Filter libertai_requests_total by payment method: free, x402, paid, or unknown (key not yet in the synced key set).",
+          "description": "Filter libertai_requests_total by payment method: free, x402, paid, or unknown (a key not in the synced set, or a known-but-blocked key rejected before metering).",
           "query": {
             "kind": "DataQuery",
             "group": "prometheus",

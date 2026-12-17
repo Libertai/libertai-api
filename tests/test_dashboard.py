@@ -9,6 +9,7 @@ renders the real exposition and checks every le selector in the dashboard agains
 
 import json
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 from src import metrics
@@ -57,6 +58,24 @@ def test_dashboard_le_selectors_match_rendered_buckets() -> None:
     assert selectors <= rendered, (
         f"le selectors that match no rendered bucket: {sorted(selectors - rendered)}; rendered: {sorted(rendered)}"
     )
+
+
+def _walk_json(value: object) -> Iterator[object]:
+    yield value
+    if isinstance(value, dict):
+        for child in value.values():
+            yield from _walk_json(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _walk_json(child)
+
+
+def test_dashboard_contains_no_saved_series_hide_state() -> None:
+    """Reject interactive-editor hideSeriesFrom residue without banning panel-level hideFrom defaults."""
+    nodes = list(_walk_json(_dashboard()))
+    assert not any(isinstance(node, dict) and "__systemRef" in node for node in nodes)
+    assert not any(node == "hideSeriesFrom" for node in nodes)
+    assert not any(isinstance(node, dict) and node.get("id") == "custom.hideFrom" for node in nodes)
 
 
 def test_dashboard_time_range_is_relative() -> None:

@@ -133,8 +133,8 @@ model_request_duration_seconds = Histogram(
 
 def set_request_model(request: Request, model: str, tier: str) -> None:
     """Record the resolved model and payment tier for the model-scoped metrics."""
-    request.state.libertai_model = model
-    request.state.libertai_tier = tier
+    setattr(request.state, _MODEL_STATE_KEY, model)
+    setattr(request.state, _TIER_STATE_KEY, tier)
 
 
 def _model_scope_labels(scope: Scope) -> tuple[str, str] | None:
